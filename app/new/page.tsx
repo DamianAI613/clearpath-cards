@@ -13,6 +13,7 @@ import {
 } from '../lib/card'
 import { cardUrl, decodeCard, encodeCard } from '../lib/codec'
 import { rememberOwned } from '../lib/owned'
+import { AddToHomeNote, useAddToHome } from '../components/AddToHome'
 import { downscale } from '../lib/photo'
 import { qrDataUrl } from '../lib/qr'
 import CardView from '../components/CardView'
@@ -75,6 +76,10 @@ export default function NewCardPage() {
   const [pending, setPending] = useState<{ slug: string; name: string } | null>(null)
   const [pendingPin, setPendingPin] = useState('')
   const [pendingBusy, setPendingBusy] = useState(false)
+  /* Offered right here the moment a card exists, rather than only on the
+   * card itself. Opening the card to find the button is one navigation more
+   * than anyone will bother with. */
+  const home = useAddToHome()
   /* Four digits, chosen at publish time, that let the owner edit from a phone
    * that has never seen this browser's localStorage. It is sent once, hashed
    * server-side, and never stored here. */
@@ -776,7 +781,21 @@ export default function NewCardPage() {
                     <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
                       <button className="cc-btn" onClick={copy} type="button">{copied ? 'Copied ✓' : 'Copy link'}</button>
                       <a className="cc-btn-ghost" href={pub.url} target="_blank" rel="noopener noreferrer">Open card ↗</a>
+                      {!home.installed && (
+                        <button className="cc-btn-ghost" onClick={home.add} type="button">
+                          Add to Home Screen
+                        </button>
+                      )}
                     </div>
+                    <div style={{ marginTop: 10 }}>
+                      <AddToHomeNote os={home.os} said={home.said} />
+                    </div>
+                    {!home.said && (
+                      <p className="cc-hint" style={{ marginTop: 8 }}>
+                        Putting it on your home screen is what makes it quick to produce later: it
+                        opens like an app, full screen, and works with no signal.
+                      </p>
+                    )}
 
                     {pub.stored && !pub.updated && pinOk && (
                       <div className="cc-ok" style={{ marginTop: 16 }}>
