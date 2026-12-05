@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { adminConfigured, isAdmin } from '../lib/admin'
 import { db, stats, type CardStat } from '../lib/db'
 import DeleteCard from './DeleteCard'
+import EditCard from './EditCard'
 import ResetCounters from './ResetCounters'
 
 /* Is anyone actually using this?
@@ -96,15 +97,20 @@ function Row({ r }: { r: CardStat }) {
       <td style={num}>{r.outs.toLocaleString()}</td>
       <td style={num}>{r.reach.toLocaleString()}</td>
       <td style={td}>{r.edits > 0 ? when(r.updated_at) : '—'}</td>
-      <td style={{ ...td, textAlign: 'right' }}><DeleteCard slug={r.slug} name={r.name} /></td>
+      <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>
+        <span style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end' }}>
+          <EditCard slug={r.slug} name={r.name} />
+          <DeleteCard slug={r.slug} name={r.name} />
+        </span>
+      </td>
     </tr>
   )
 }
 
 export default async function Admin(
-  { searchParams }: { searchParams: Promise<{ e?: string; reset?: string }> },
+  { searchParams }: { searchParams: Promise<{ e?: string; reset?: string; mint?: string }> },
 ) {
-  const { e, reset } = await searchParams
+  const { e, reset, mint } = await searchParams
   if (!(await isAdmin())) return <Gate failed={e === '1'} />
 
   if (!db()) {
@@ -152,11 +158,26 @@ export default async function Admin(
             <p className="cc-eyebrow">ClearPath Cards</p>
             <h1 className="cc-h2" style={{ margin: 0 }}>Usage</h1>
           </div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <a className="cc-btn-ghost" href="/new" style={{ padding: '8px 14px', fontSize: '0.84rem' }}>
+            New card
+          </a>
           <form method="POST" action="/admin/login">
             <input type="hidden" name="logout" value="1" />
             <button className="cc-btn-ghost" type="submit" style={{ padding: '8px 14px', fontSize: '0.84rem' }}>Sign out</button>
           </form>
+          </div>
         </div>
+
+        {mint && (
+          <div className="cc-warn" style={{ marginBottom: 18 }}>
+            {mint === 'missing'
+              ? 'That card no longer exists.'
+              : mint === 'bad'
+                ? 'That is not a valid card link.'
+                : 'Could not open that card for editing — storage did not respond.'}
+          </div>
+        )}
 
         {reset && (
           <div className={reset === 'failed' ? 'cc-warn' : 'cc-ok'} style={{ marginBottom: 18 }}>

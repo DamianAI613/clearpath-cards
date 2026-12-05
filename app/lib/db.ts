@@ -332,6 +332,28 @@ export async function deleteCard(slug: string, token: string): Promise<boolean> 
   return true
 }
 
+/* Hand the operator an edit token for a card they do not own.
+ *
+ * Nothing about the PIN stands in the way of this, and it never did: the PIN
+ * and the token guard a card against STRANGERS. Authorisation on the admin
+ * side is the admin cookie, and the delete button has always bypassed both.
+ * Minting is the same power, used to repair rather than destroy.
+ *
+ * It rotates, like a PIN unlock does, because the column holds one hash and
+ * there is nothing to add a second to. The consequence is real and the UI
+ * says it: a saved edit link the owner is holding stops working. Their PIN
+ * still gets them back in, because a PIN unlock mints a fresh token too. */
+export async function mintEditToken(slug: string): Promise<string | null> {
+  const sql = db()
+  if (!sql) return null
+  await ensureSchema(sql)
+  const rows = (await sql`select slug from cards where slug = ${slug}`) as Rows
+  if (!rows.length) return null
+  const token = newToken()
+  await sql`update cards set token_hash = ${await hashToken(token)} where slug = ${slug}`
+  return token
+}
+
 /* Back to zero before a launch.
  *
  * Every number on the admin page is either a row in events or a counter on
