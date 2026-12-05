@@ -6,6 +6,11 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   images: { unoptimized: true },
 
+  /* Records that this app takes Next.js security updates through the
+   * framework's own agent upgrade flow, so the next one is a patch bump
+   * rather than a rediscovery of what this config has to keep. */
+  experimental: { agentUpgrade: 'security' },
+
   /* /damian was a hand-built route from before the database existed: a card
    * defined in source, which meant changing a phone number took a deploy and
    * nothing about it was counted. The same card now lives in a row at
