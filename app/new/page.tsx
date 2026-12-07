@@ -548,7 +548,7 @@ export default function NewCardPage() {
                 <div className="cc-field">
                   <label className="cc-label" htmlFor="f-org">Company</label>
                   <input id="f-org" className="cc-input" value={card.org ?? ''}
-                    onChange={e => set('org', e.target.value)} placeholder="ClearPath Automation LLC" />
+                    onChange={e => set('org', e.target.value)} placeholder="ClearPath Automation" />
                 </div>
                 <div className="cc-field">
                   <label className="cc-label" htmlFor="f-tag">One line about what you do</label>
