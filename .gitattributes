@@ -1,0 +1,18 @@
+# Normalise line endings. Without this, a clone on Windows rewrites every
+# file to CRLF and git reports the whole repo as modified - 49 files and
+# 5,316 lines that changed nothing.
+* text=auto eol=lf
+
+# Windows-only scripts must keep CRLF or cmd.exe and PowerShell mis-parse them.
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# Never touch binaries.
+*.png  binary
+*.jpg  binary
+*.webp binary
+*.ico  binary
+*.mp4  binary
+*.woff binary
+*.woff2 binary
