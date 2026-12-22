@@ -1,0 +1,37 @@
+{
+ "site": "https://nhc.construction/",
+ "host": "nhc.construction",
+ "checked": "2026-12-21",
+ "findings": [
+  {
+   "sev": "High",
+   "title": "1 link on your own site lead nowhere",
+   "body": "Visitors clicking these reach an error page. Search engines treat them as dead ends and stop passing ranking value through them.",
+   "evidence": "/xmlrpc.php \u2192 403",
+   "fix": "Repair or remove each broken link."
+  },
+  {
+   "sev": "Medium",
+   "title": "1 outbound link are dead",
+   "body": "Links to other sites that no longer resolve. They make a site feel unmaintained.",
+   "evidence": "https://www.yelp.com/biz/new-horizon-construction-lake-zurich",
+   "fix": "Update or remove them."
+  },
+  {
+   "sev": "Critical",
+   "title": "Missing policy pages: terms of service, a privacy policy",
+   "body": "Customers look for these before buying, card processors expect them, and their absence is one of the fastest ways to lose a chargeback dispute.",
+   "evidence": "No matching URL found across 30 crawled pages",
+   "fix": "Publish each and link them from the footer."
+  }
+ ],
+ "stats": {
+  "pages_crawled": 30,
+  "links_tested": 198,
+  "links_broken": 2,
+  "links_unverifiable": 10,
+  "ecommerce": false,
+  "home_html_kb": 389,
+  "title": "Custom Home Builder &amp; Design Build Contractor | NHC"
+ }
+}
