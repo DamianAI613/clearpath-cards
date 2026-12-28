@@ -18,12 +18,22 @@ SKIP = re.compile(r'\.(css|js|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|mp4|pdf|zip)
 UNVERIFIABLE = ('amazon.', 'cpsc.gov', 'facebook.com', 'instagram.com', 'linkedin.com',
                 'tiktok.com', 'x.com', 'twitter.com', 'stripe.com', 'stripecdn', 'stripe.network',
                 'youtube.com', 'youtu.be', 'hotjar.com', 'google.com', 'doubleclick',
-                'reddit.com', 'pinterest.', 'apple.com', 'itunes.')
+                'reddit.com', 'pinterest.', 'apple.com', 'itunes.',
+                # Review and directory sites put a bot check in front of every page.
+                'yelp.', 'houzz.', 'nextdoor.com', 'bbb.org', 'angi.com', 'thumbtack.com',
+                'tripadvisor.', 'glassdoor.', 'indeed.com', 'zillow.com', 'homeadvisor.com')
 # Infrastructure that legitimately refuses a bare GET but is not broken. Reporting
 # these to a site owner as "dead links" is how an audit loses its credibility.
 INFRA = ('fonts.gstatic.com', 'fonts.googleapis.com', 'cdn-cgi', 'gravatar.com',
          'googletagmanager.com', 'google-analytics.com', 'cdnjs.cloudflare.com',
-         'unpkg.com', 'jsdelivr.net', 'schema.org', 'w3.org')
+         'unpkg.com', 'jsdelivr.net', 'schema.org', 'w3.org', 'typekit.net',
+         'use.fontawesome.com', 'xmlrpc.php', 'wp-json', '/feed/', 'oembed')
+# A status like these means "you are a bot / not allowed", not "this page is gone".
+BLOCKED_STATUS = {401, 403, 405, 406, 429, 451, 999}
+
+def is_font_host(netloc):
+    # Site builders (Webador, Wix, Squarespace...) serve fonts from their own hosts.
+    return netloc.startswith(('fonts.', 'font.', 'webfonts.')) or '.fonts.' in netloc
 
 def get(u, timeout=25):
     try:
@@ -39,17 +49,22 @@ def text_of(h):
     return html.unescape(re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', h)))
 
 def links_of(h, base):
-    # Strip scripts and styles FIRST. A regex over raw HTML happily matches
-    # href="..." inside a JS template literal, which produced two phantom
-    # 404s on the first real run. Only anchors in markup count as links.
+    # Strip scripts, styles and comments FIRST. A regex over raw HTML happily
+    # matches href="..." inside a JS template literal, which produced two
+    # phantom 404s on the first real run.
     h = re.sub(r'<(script|style)[\s\S]*?</\1>', ' ', h)
+    h = re.sub(r'<!--[\s\S]*?-->', ' ', h)
     out = set()
-    for m in re.finditer(r'href=["\']([^"\']+)["\']', h):
+    # Only <a> and <area> are links a visitor can click. <link href> in the head
+    # (preconnect, dns-prefetch, stylesheet, pingback, EditURI, alternate) is
+    # browser plumbing: it is how a Webador font server (DC Building Inspections,
+    # Dec 20) and WordPress xmlrpc.php (NHC, Dec 21) got reported as dead links.
+    for m in re.finditer(r'<(?:a|area)\b[^>]*?\shref\s*=\s*["\']([^"\']+)["\']', h, re.I):
         u = html.unescape(m.group(1)).strip()
         if not u or u.startswith('#'):
             continue
         # Skip non-web schemes outright: app deep links (intent://, instagram://,
-        # fb://, whatsapp://) are not broken links, they are handoffs to an app.
+        # fb://, whatsapp://), tel: and mailto: are not broken links.
         if ':' in u.split('/')[0] and not u.lower().startswith(('http://', 'https://', '/')):
             continue
         full = urljoin(base, u).split('#')[0]
@@ -92,7 +107,8 @@ def audit(start, max_pages=30):
             targets.setdefault(l, set()).add(src)
     def check(l):
         netloc = urlparse(l).netloc
-        if any(d in netloc for d in UNVERIFIABLE) or any(d in l for d in INFRA):
+        if (any(d in netloc for d in UNVERIFIABLE) or any(d in l for d in INFRA)
+                or is_font_host(netloc)):
             return (l, None, 'unverifiable')
         st, fin, _ = get(l, 20)
         # Re-test once before calling anything broken: a single timeout or a
@@ -100,6 +116,10 @@ def audit(start, max_pages=30):
         if st == 0 or st >= 400:
             time.sleep(1.0)
             st, fin, _ = get(l, 25)
+        # 403/429/999 and friends mean the server refused us, not that the page
+        # is gone. Report them as "could not verify", never as broken.
+        if st in BLOCKED_STATUS:
+            return (l, None, 'unverifiable')
         return (l, st, fin)
     with ThreadPoolExecutor(max_workers=8) as ex:
         res = list(ex.map(check, list(targets)[:400]))
@@ -112,14 +132,16 @@ def audit(start, max_pages=30):
     if internal_broken:
         ev = ' · '.join(f'{urlparse(l).path or "/"} → {s}' for l, s in internal_broken[:5])
         F['findings'].append(dict(sev='Critical' if len(internal_broken) > 2 else 'High',
-            title=f'{len(internal_broken)} link{"s" if len(internal_broken)!=1 else ""} on your own site lead nowhere',
+            title=(f'{len(internal_broken)} links on your own site lead nowhere' if len(internal_broken) != 1
+                   else '1 link on your own site leads nowhere'),
             body='Visitors clicking these reach an error page. Search engines treat them as dead ends '
                  'and stop passing ranking value through them.',
             evidence=ev, fix='Repair or remove each broken link.'))
     ext_broken = [(l, s) for l, s in broken if urlparse(l).netloc != host]
     if ext_broken:
         F['findings'].append(dict(sev='Medium',
-            title=f'{len(ext_broken)} outbound link{"s" if len(ext_broken)!=1 else ""} are dead',
+            title=(f'{len(ext_broken)} outbound links are dead' if len(ext_broken) != 1
+                   else '1 outbound link is dead'),
             body='Links to other sites that no longer resolve. They make a site feel unmaintained.',
             evidence=' · '.join(l[:70] for l, _ in ext_broken[:4]),
             fix='Update or remove them.'))
@@ -135,21 +157,51 @@ def audit(start, max_pages=30):
 
     # ---- policies ----
     alltxt = ' '.join(text_of(p['html']) for p in pages.values()).lower()
-    allurls = ' '.join(pages).lower()
-    is_shop = bool(re.search(r'/cart|/checkout|add[-_ ]to[-_ ]cart|woocommerce|shopify|'
-                             r'"price"|add to basket', allurls + ' ' + hh.lower()))
+    # Every URL we saw: crawled pages AND every link target. A footer link to
+    # /privacy on a page past the crawl limit still counts as a privacy page.
+    allurls = ' '.join(set(pages) | set(targets)).lower()
+    # Shop detection reads what a visitor can see and click, never raw HTML.
+    # Platform boilerplate (Webador's built-in shop module, a WooCommerce plugin
+    # left installed, "price" inside JSON-LD) made a home inspector and a builder
+    # look like stores, and the report then talked about chargebacks.
+    own = [l.lower() for l in targets if urlparse(l).netloc == host]
+    shop_paths = [l for l in own if re.search(r'/(cart|basket|checkout|shop|store|products?)(/|$|\?)', l)]
+    buy_text = bool(re.search(r'\b(add to (cart|basket|bag)|buy now)\b', alltxt))
+    prices = len(re.findall(r'(?:\$|usd\s?)\d[\d,]*(?:\.\d{2})?', alltxt))
+    # Two independent signals, so an empty cart icon in a template or one stray
+    # "buy now" is not enough to call a home inspector a store.
+    is_shop = (buy_text and (prices >= 1 or bool(shop_paths))) or (bool(shop_paths) and prices >= 3)
     F['stats']['ecommerce'] = is_shop
-    checks = [('terms of service', r'terms'), ('a privacy policy', r'privacy')]
+    collects = bool(re.search(r'<form\b', ' '.join(p['html'] for p in pages.values()), re.I))
+    tracks = bool(re.search(r'googletagmanager|google-analytics|gtag\(|fbq\(|hotjar|clarity\.ms', hh, re.I))
+    has_privacy = bool(re.search(r'privacy', allurls))
+    has_terms = bool(re.search(r'terms|conditions|/tos\b', allurls))
     if is_shop:
-        checks.insert(0, ('returns or refunds', r'return|refund'))
-    missing = [n for n, pat in checks if not re.search(pat, allurls)]
-    if missing:
-        F['findings'].append(dict(sev='Critical' if len(missing) > 1 else 'High',
-            title='Missing policy pages: ' + ', '.join(missing),
-            body='Customers look for these before buying, card processors expect them, and their '
-                 'absence is one of the fastest ways to lose a chargeback dispute.',
-            evidence='No matching URL found across %d crawled pages' % len(pages),
-            fix='Publish each and link them from the footer.'))
+        missing = [n for n, ok in [('returns or refunds', bool(re.search(r'return|refund', allurls))),
+                                   ('terms of service', has_terms),
+                                   ('a privacy policy', has_privacy)] if not ok]
+        if missing:
+            F['findings'].append(dict(sev='Critical' if len(missing) > 1 else 'High',
+                title='Missing policy pages: ' + ', '.join(missing),
+                body='Customers look for these before buying, card processors expect them, and their '
+                     'absence is one of the fastest ways to lose a chargeback dispute.',
+                evidence='No matching link found across %d crawled pages' % len(pages),
+                fix='Publish each and link them from the footer.'))
+    elif not has_privacy:
+        # Not a store: only the privacy policy matters, and only as strongly as
+        # the site actually collects data.
+        why = []
+        if collects: why.append('a contact or quote form')
+        if tracks: why.append('analytics or ad tracking')
+        F['findings'].append(dict(sev='High' if (collects and tracks) else 'Medium',
+            title='No privacy policy page',
+            body=('The site uses ' + ' and '.join(why) + ', so visitors\' details are being collected. '
+                  'A short privacy page saying how that information is used builds trust, and '
+                  'Google Ads and analytics terms expect one.') if why else
+                 ('Visitors and ad platforms expect a short page saying how any details they share '
+                  'are used.'),
+            evidence='No privacy link found across %d crawled pages' % len(pages),
+            fix='Publish a short privacy policy and link it from the footer.'))
 
     # ---- business identity ----
     has_addr  = bool(re.search(r'\d{1,5}\s+\w+\s+(st|street|ave|avenue|rd|road|blvd|dr|drive|ln|lane|suite|ste)\b', alltxt, re.I))
@@ -160,8 +212,11 @@ def audit(start, max_pages=30):
     if gaps:
         F['findings'].append(dict(sev='High' if len(gaps) > 2 else 'Medium',
             title='No ' + ', no '.join(g.replace('a ', '') for g in gaps) + ' published',
-            body='Shoppers checking whether a business is real look for these first, and payment '
-                 'processors expect a verifiable identity on file.',
+            body=('Shoppers checking whether a business is real look for these first, and payment '
+                  'processors expect a verifiable identity on file.') if is_shop else
+                 ('Visitors checking out a local business look for these, and Google\'s local results '
+                  'lean on a clear business name and location or service area that match your '
+                  'Google Business Profile.'),
             evidence='Searched all %d crawled pages' % len(pages),
             fix='Publish a business name and contact address in the footer.'))
 
