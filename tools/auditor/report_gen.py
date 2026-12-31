@@ -115,8 +115,10 @@ def build(fj, outdoc, mark=None, business=None):
 
     h1('How this was checked')
     bullets([
-      'Every page was fetched with a real browser user agent, never a HEAD request — some large '
+      'Every page was fetched with a normal GET request, never a HEAD request — some large '
       'sites return a false 404 to HEAD, which produces imaginary broken links.',
+      'The crawler identifies itself as ClearPathAudit, respects robots.txt, and requests one '
+      'page at a time per site, about a second apart.',
       'Anything flagged as broken was requested twice before being reported, so a single timeout '
       'is not mistaken for a dead link.',
       'Destinations that block automated checks — Amazon, YouTube, social networks, some government '
