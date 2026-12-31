@@ -6,13 +6,18 @@ HEAD is never used for link checking - Amazon and others return 404 to HEAD,
 which produced a wholly false "78 broken links" result the first time this
 was run by hand.
 """
-import json, re, html, sys, time
+import json, re, html, sys, time, threading
 from urllib.parse import urljoin, urlparse
-import urllib.request, urllib.error
+import urllib.request, urllib.error, urllib.robotparser
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
-UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/131.0 Safari/537.36')
+# Identify the crawler honestly. A disguised client is scored as hostile by
+# WAFs and IP-reputation systems; a named one with a contact address is
+# tolerated, and reads very differently to an owner reading their own logs.
+UA_TOKEN = 'ClearPathAudit'
+UA = ('ClearPathAudit/1.0 (+https://clearpathautomation.io/bot; '
+      'support@clearpathautomation.io)')
 SKIP = re.compile(r'\.(css|js|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|mp4|pdf|zip)(\?|$)', re.I)
 # Hosts that block automated requests; a bad status from these means nothing.
 UNVERIFIABLE = ('amazon.', 'cpsc.gov', 'facebook.com', 'instagram.com', 'linkedin.com',
@@ -35,8 +40,70 @@ def is_font_host(netloc):
     # Site builders (Webador, Wix, Squarespace...) serve fonts from their own hosts.
     return netloc.startswith(('fonts.', 'font.', 'webfonts.')) or '.fonts.' in netloc
 
+
+# ---- politeness -------------------------------------------------------------
+# One request per host at a time, spaced REQUEST_DELAY apart. The delay is
+# per-host, so checking 400 links across many domains is not serialised; only
+# repeated hits on the SAME host are slowed. robots.txt Crawl-delay wins if the
+# site asks for more.
+REQUEST_DELAY = 1.0
+_locks_guard = threading.Lock()
+_host_locks  = defaultdict(threading.Lock)
+_last_hit    = {}
+_host_delay  = {}
+
+def _throttle(netloc):
+    with _locks_guard:
+        lk = _host_locks[netloc]
+    lk.acquire()
+    try:
+        prev = _last_hit.get(netloc)
+        wait = _host_delay.get(netloc, REQUEST_DELAY) - (time.monotonic() - prev) if prev else 0
+        if wait > 0:
+            time.sleep(wait)
+    finally:
+        _last_hit[netloc] = time.monotonic()
+        lk.release()
+
+_robots = {}
+_robots_guard = threading.Lock()
+
+def _robots_for(scheme, netloc):
+    key = (scheme, netloc)
+    with _robots_guard:
+        if key in _robots:
+            return _robots[key]
+    rp = urllib.robotparser.RobotFileParser()
+    url = f'{scheme}://{netloc}/robots.txt'
+    rp.set_url(url)
+    try:
+        _throttle(netloc)
+        req = urllib.request.Request(url, headers={'User-Agent': UA})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            rp.parse(r.read().decode('utf-8', 'replace').splitlines())
+        cd = rp.crawl_delay(UA_TOKEN)
+        if cd:
+            _host_delay[netloc] = max(float(cd), REQUEST_DELAY)
+    except Exception:
+        # No robots.txt, or it could not be read: nothing is disallowed.
+        rp.allow_all = True
+    with _robots_guard:
+        _robots[key] = rp
+    return rp
+
+def allowed(u):
+    """False only when a reachable robots.txt actually disallows this URL."""
+    try:
+        p = urlparse(u)
+        if p.scheme not in ('http', 'https'):
+            return True
+        return _robots_for(p.scheme, p.netloc).can_fetch(UA_TOKEN, u)
+    except Exception:
+        return True
+
 def get(u, timeout=25):
     try:
+        _throttle(urlparse(u).netloc)
         r = urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA}), timeout=timeout)
         return r.status, r.geturl(), r.read().decode('utf-8', 'replace')
     except urllib.error.HTTPError as e:
@@ -84,6 +151,7 @@ def audit(start, max_pages=30):
         u = queue.pop(0)
         if u in seen: continue
         seen.add(u)
+        if not allowed(u): continue
         st, fin, body = get(u)
         if st == 200 and body and not SKIP.search(u):
             pages[u] = {'links': links_of(body, u), 'html': body}
@@ -110,6 +178,9 @@ def audit(start, max_pages=30):
         if (any(d in netloc for d in UNVERIFIABLE) or any(d in l for d in INFRA)
                 or is_font_host(netloc)):
             return (l, None, 'unverifiable')
+        # robots.txt disallows it: do not fetch, and never call it broken.
+        if not allowed(l):
+            return (l, None, 'unverifiable')
         st, fin, _ = get(l, 20)
         # Re-test once before calling anything broken: a single timeout or a
         # rate-limited response is not a dead link.
@@ -121,7 +192,7 @@ def audit(start, max_pages=30):
         if st in BLOCKED_STATUS:
             return (l, None, 'unverifiable')
         return (l, st, fin)
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=2) as ex:
         res = list(ex.map(check, list(targets)[:400]))
     broken = [(l, st) for l, st, _ in res if st is not None and (st == 0 or st >= 400)]
     unver  = [l for l, st, _ in res if st is None]
